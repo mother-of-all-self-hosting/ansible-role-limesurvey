@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 ---
-- name: Ensure LimeSurvey paths exist
+- name: Ensure LimeSurvey path exists
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -13,8 +13,35 @@
     group: "{{ limesurvey_gid }}"
   with_items:
     - "{{ limesurvey_base_path }}"
+
+- name: Ensure LimeSurvey config path exists
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0550"
+    owner: 33
+    group: 33
+  with_items:
     - "{{ limesurvey_config_path }}"
+
+- name: Ensure LimeSurvey plugin path exists
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+    owner: 33
+    group: 33
+  with_items:
     - "{{ limesurvey_plugin_path }}"
+
+- name: Ensure LimeSurvey data path exists
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0770"
+    owner: 33
+    group: 33
+  with_items:
     - "{{ limesurvey_upload_path }}"
 
 - name: Ensure LimeSurvey support files installed
