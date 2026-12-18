@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 spatterlight
+# SPDX-FileCopyrightText: 2026 Suguru Hirahara
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+    force: true
+driver:
+  name: docker
+platforms:
+  - name: limesurvey-${MOLECULE_DISTRO:-ubuntu2604}-default
+    image: "geerlingguy/docker-${MOLECULE_DISTRO:-ubuntu2604}-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      # Docker inside the instance stores images via containerd. Its storage
+      # cannot use overlay on top of the instance's own overlay filesystem, so a
+      # volume puts it on a real filesystem.
+      - /var/lib/containerd
+    # Remove volumes along with the instance, so that local runs do not leave
+    # gigabytes behind.
+    keep_volumes: false
+    cgroupns_mode: host
+    privileged: true
+    pre_build_image: true
+provisioner:
+  name: ansible
+  playbooks:
+    prepare: ../default/prepare.yml
+    converge: ../default/converge.yml
+  config_options:
+    defaults:
+      callback_result_format: yaml
+  inventory:
+    group_vars:
+      all:
+        # Helper variables
+        limesurvey_debug_service_enabled: false
+        limesurvey_restarts_check_enabled: true
+
+        # Spelled out (all of these match the respective role's default) so
+        # that the verification playbook, which does not include the roles and
+        # therefore has neither role's defaults in scope, can address the two
+        # containers, the paths on the host and the database connection by
+        # name. Referring to a variable that only exists once a role has been
+        # included leaves the scenario unable to verify what it configured.
+        limesurvey_identifier: limesurvey
+        mariadb_identifier: mariadb
+        mariadb_connection_hostname: "{{ mariadb_identifier }}"
+        mariadb_connection_port: 3306
+
+        # Variables for LimeSurvey
+        limesurvey_uid: 1000
+        limesurvey_gid: 1000
+        limesurvey_hostname: localhost
+        limesurvey_container_labels_traefik_enabled: false
+        limesurvey_container_http_host_bind_port: 80
+
+        # Deliberately unlike anything the container image would arrive at on
+        # its own. The image defaults the administrator to `Lime Administrator`
+        # / `lime@lime.lime`, which are also this role's defaults, so leaving
+        # them alone would leave the verification unable to tell a value that
+        # the role rendered apart from one that nobody configured.
+        limesurvey_environment_variables_admin_user: molecule_admin
+        limesurvey_environment_variables_admin_password: molecule_password
+        limesurvey_environment_variables_admin_name: MASH Molecule Administrator
+        limesurvey_environment_variables_admin_email: molecule@example.com
+
+        # Variables required for LimeSurvey to connect to the MariaDB database
+        limesurvey_database_hostname: "{{ mariadb_connection_hostname }}"
+        limesurvey_database_port: "{{ mariadb_connection_port }}"
+        limesurvey_database_username: /#@my_database_username?%
+        limesurvey_database_password: /#@my_database_password?%
+        limesurvey_database_name: limesurvey
+
+        # The image leaves the table prefix empty when `LIMESURVEY_TABLE_PREFIX`
+        # is not passed to it, and LimeSurvey's own sample configuration uses
+        # `lime_`. A prefix that is neither proves, once the tables turn up
+        # under it in MariaDB, that the schema was created by a LimeSurvey which
+        # read this role's rendered environment file.
+        limesurvey_database_table_prefix: mashls_
+
+        limesurvey_systemd_required_services_list_auto: |
+          {{
+            (['mariadb.service'])
+          }}
+
+        # Variables for MariaDB
+        mariadb_uid: 1000
+        mariadb_gid: 1000
+        mariadb_root_password: mariadb_password
+        mariadb_container_network: "{{ limesurvey_container_network }}"
+
+        # ansible-role-mariadb sleeps for this long after starting MariaDB and
+        # then runs the database initialization once, without retrying. Its
+        # default of 15 seconds is not enough for a MariaDB starting inside a
+        # Docker-in-Docker test container on a loaded machine, and the run then
+        # fails with `Can't connect to server on 'mariadb' (115)`, which reads
+        # like a fault in this role and is not one.
+        mariadb_managed_databases_service_start_wait_timeout_seconds: 45
+
+        mariadb_managed_databases: |
+          {{
+            [{
+              'name': limesurvey_database_name,
+              'username': limesurvey_database_username,
+              'password': limesurvey_database_password,
+            }]
+          }}
+  env:
+    # Workaround for https://github.com/ansible/molecule/issues/4391
+    ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/..:/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:~/.ansible/roles
+verifier:
+  name: ansible
